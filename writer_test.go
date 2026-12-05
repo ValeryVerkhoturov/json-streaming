@@ -190,6 +190,29 @@ func TestWithFieldsCustomMarshaler(t *testing.T) {
 	}
 }
 
+// escapedKeyRow has a key that json.Marshal always escapes in output
+// (control characters are escaped even with HTML escaping off).
+type escapedKeyRow struct {
+	A int `json:"a\x01b"`
+	B int `json:"b"`
+}
+
+func TestWithFieldsEscapedKey(t *testing.T) {
+	var buf bytes.Buffer
+	sw, err := jsonstreaming.NewStreamWriter(&buf, jsonstreaming.WithFields("a\x01b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sw.SetRow(escapedKeyRow{A: 1, B: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sw.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := buf.String(), `[{"a\u0001b":1}]`; got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
 func TestCountAndIndex(t *testing.T) {
 	var buf bytes.Buffer
 	sw, err := jsonstreaming.NewStreamWriter(&buf)
@@ -367,6 +390,35 @@ func TestAbortAfterCtxCancel(t *testing.T) {
 	}
 }
 
+func TestOutputContainsNoNewlines(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts []jsonstreaming.WriterOption
+	}{
+		{"plain", nil},
+		{"projected", []jsonstreaming.WriterOption{jsonstreaming.WithFields("id")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			sw, err := jsonstreaming.NewStreamWriter(&buf, tc.opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 3; i++ {
+				if err := sw.SetRow(row{ID: i, Name: "x"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := sw.Flush(); err != nil {
+				t.Fatal(err)
+			}
+			if bytes.ContainsRune(buf.Bytes(), '\n') {
+				t.Fatalf("output contains a newline: %q", buf.String())
+			}
+		})
+	}
+}
+
 func TestOutputIsValidJSONArray(t *testing.T) {
 	var buf bytes.Buffer
 	sw, _ := jsonstreaming.NewStreamWriter(&buf)
@@ -382,6 +434,55 @@ func TestOutputIsValidJSONArray(t *testing.T) {
 	if len(out) != 3 {
 		t.Fatalf("expected 3, got %d", len(out))
 	}
+}
+
+// wideRow gives the projection real work: ten fields, kept down to two.
+type wideRow struct {
+	F0 string `json:"f0"`
+	F1 int    `json:"f1"`
+	F2 string `json:"f2"`
+	F3 int    `json:"f3"`
+	F4 string `json:"f4"`
+	F5 int    `json:"f5"`
+	F6 string `json:"f6"`
+	F7 int    `json:"f7"`
+	F8 string `json:"f8"`
+	F9 int    `json:"f9"`
+}
+
+// benchSetRow measures the write path with and without field projection.
+func benchSetRow(b *testing.B, v any, opts ...jsonstreaming.WriterOption) {
+	sw, err := jsonstreaming.NewStreamWriter(discardWriter{}, opts...)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := sw.SetRow(v); err != nil {
+			b.Fatal(err)
+		}
+	}
+	_ = sw.Flush()
+}
+
+func BenchmarkWriteProjected(b *testing.B) {
+	narrow := row{ID: 1, Name: "item"}
+	wide := wideRow{F0: "x", F1: 1, F2: "x", F3: 2, F4: "x", F5: 3, F6: "x", F7: 4, F8: "x", F9: 5}
+	big := row{ID: 1, Name: strings.Repeat("x", 4096)}
+
+	b.Run("narrow/plain", func(b *testing.B) { benchSetRow(b, &narrow) })
+	b.Run("narrow/projected", func(b *testing.B) {
+		benchSetRow(b, &narrow, jsonstreaming.WithFields("id"))
+	})
+	b.Run("wide/plain", func(b *testing.B) { benchSetRow(b, &wide) })
+	b.Run("wide/projected", func(b *testing.B) {
+		benchSetRow(b, &wide, jsonstreaming.WithFields("f0", "f1"))
+	})
+	b.Run("big/plain", func(b *testing.B) { benchSetRow(b, &big) })
+	b.Run("big/projected", func(b *testing.B) {
+		benchSetRow(b, &big, jsonstreaming.WithFields("name"))
+	})
 }
 
 func BenchmarkWriteConstantAlloc(b *testing.B) {

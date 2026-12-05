@@ -18,6 +18,8 @@ const DefaultBufferSize = 1 << 20 // 1 MiB
 type StreamWriter struct {
 	buf     *bufio.Writer
 	fields  map[string]bool // non-nil when a field projection is configured
+	scratch bytes.Buffer    // reusable marshal buffer for the projected path
+	proj    []byte          // reusable projection output
 	started bool
 	closed  bool
 	count   int
@@ -98,16 +100,17 @@ func (sw *StreamWriter) SetRow(v any) error {
 		}
 	}
 	if sw.fields != nil {
-		b, err := json.Marshal(v)
+		sw.scratch.Reset()
+		if err := json.MarshalWrite(&sw.scratch, v); err != nil {
+			sw.err = err
+			return err
+		}
+		b, err := projectTopLevelKeys(sw.proj[:0], sw.scratch.Bytes(), sw.fields)
 		if err != nil {
 			sw.err = err
 			return err
 		}
-		b, err = projectTopLevelKeys(b, sw.fields)
-		if err != nil {
-			sw.err = err
-			return err
-		}
+		sw.proj = b
 		if _, err := sw.buf.Write(b); err != nil {
 			sw.err = err
 			return err
@@ -123,47 +126,46 @@ func (sw *StreamWriter) SetRow(v any) error {
 	return nil
 }
 
-// projectTopLevelKeys rewrites a marshaled JSON object keeping only the
-// top-level keys in keep, preserving their original order. Non-object input
-// is returned unchanged.
-func projectTopLevelKeys(b []byte, keep map[string]bool) ([]byte, error) {
+// projectTopLevelKeys appends to dst a rewrite of the marshaled JSON object
+// b keeping only the top-level keys in keep, preserving their original order.
+// Non-object input is appended unchanged. Kept entries are spliced verbatim
+// from b: b is always compact output from json.MarshalWrite, so the span
+// around a key and its value is exactly "key":value.
+func projectTopLevelKeys(dst, b []byte, keep map[string]bool) ([]byte, error) {
 	if len(b) == 0 || b[0] != '{' {
-		return b, nil
+		return append(dst, b...), nil
 	}
 	dec := jsontext.NewDecoder(bytes.NewReader(b))
-	var out bytes.Buffer
-	out.Grow(len(b))
-	enc := jsontext.NewEncoder(&out)
 	if _, err := dec.ReadToken(); err != nil { // consume '{'
 		return nil, fmt.Errorf("jsonstreaming: projection: %w", err)
 	}
-	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
-		return nil, err
-	}
-	for dec.PeekKind() != '}' {
+	dst = append(dst, '{')
+	first := true
+	prevEnd := dec.InputOffset() // after '{'; later iterations sit at the ',' before the next key
+	for n := 0; dec.PeekKind() != '}'; n++ {
+		start := prevEnd
+		if n > 0 {
+			start++
+		}
 		name, err := dec.ReadToken()
 		if err != nil {
 			return nil, fmt.Errorf("jsonstreaming: projection: %w", err)
 		}
 		key := name.String()
-		val, err := dec.ReadValue()
-		if err != nil {
+		if err := dec.SkipValue(); err != nil {
 			return nil, fmt.Errorf("jsonstreaming: projection: %w", err)
 		}
+		prevEnd = dec.InputOffset()
 		if !keep[key] {
 			continue
 		}
-		if err := enc.WriteToken(jsontext.String(key)); err != nil {
-			return nil, err
+		if !first {
+			dst = append(dst, ',')
 		}
-		if err := enc.WriteValue(val); err != nil {
-			return nil, err
-		}
+		dst = append(dst, b[start:prevEnd]...)
+		first = false
 	}
-	if err := enc.WriteToken(jsontext.EndObject); err != nil {
-		return nil, err
-	}
-	return bytes.TrimSuffix(out.Bytes(), []byte{'\n'}), nil
+	return append(dst, '}'), nil
 }
 
 // Flush writes the closing bracket and flushes the buffer downstream. It is
