@@ -21,7 +21,7 @@ type processMemoryCounters struct {
 }
 
 var (
-	psapi                  = syscall.NewLazyDLL("psapi.dll")
+	psapi                    = syscall.NewLazyDLL("psapi.dll")
 	procGetProcessMemoryInfo = psapi.NewProc("GetProcessMemoryInfo")
 )
 

@@ -17,13 +17,13 @@ const DefaultBufferSize = 1 << 20 // 1 MiB
 // StreamWriter serializes a JSON array to an io.Writer one element at a time.
 type StreamWriter struct {
 	buf     *bufio.Writer
-	fields  map[string]bool // non-nil when a field projection is configured
-	scratch bytes.Buffer    // reusable marshal buffer for the projected path
-	proj    []byte          // reusable projection output
-	started bool
-	closed  bool
+	fields  map[string]struct{}
+	scratch bytes.Buffer
+	proj    []byte
 	count   int
 	err     error
+	started bool
+	closed  bool
 }
 
 // NewStreamWriter wraps w and writes the opening bracket of a JSON array.
@@ -38,9 +38,9 @@ func NewStreamWriter(w io.Writer, opts ...WriterOption) (*StreamWriter, error) {
 
 	sw := &StreamWriter{buf: buf}
 	if len(cfg.fields) > 0 {
-		sw.fields = make(map[string]bool, len(cfg.fields))
+		sw.fields = make(map[string]struct{}, len(cfg.fields))
 		for _, f := range cfg.fields {
-			sw.fields[f] = true
+			sw.fields[f] = struct{}{}
 		}
 	}
 
@@ -131,7 +131,7 @@ func (sw *StreamWriter) SetRow(v any) error {
 // Non-object input is appended unchanged. Kept entries are spliced verbatim
 // from b: b is always compact output from json.MarshalWrite, so the span
 // around a key and its value is exactly "key":value.
-func projectTopLevelKeys(dst, b []byte, keep map[string]bool) ([]byte, error) {
+func projectTopLevelKeys(dst, b []byte, keep map[string]struct{}) ([]byte, error) {
 	if len(b) == 0 || b[0] != '{' {
 		return append(dst, b...), nil
 	}
@@ -156,7 +156,7 @@ func projectTopLevelKeys(dst, b []byte, keep map[string]bool) ([]byte, error) {
 			return nil, fmt.Errorf("jsonstreaming: projection: %w", err)
 		}
 		prevEnd = dec.InputOffset()
-		if !keep[key] {
+		if _, ok := keep[key]; !ok {
 			continue
 		}
 		if !first {
