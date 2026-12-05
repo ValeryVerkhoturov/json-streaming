@@ -390,6 +390,33 @@ func TestAbortAfterCtxCancel(t *testing.T) {
 	}
 }
 
+// tagRow exercises tag-driven omission under projection.
+type tagRow struct {
+	ID    int    `json:"id"`
+	Name  string `json:"name,omitempty"`
+	Empty string `json:"empty,omitzero"`
+}
+
+func TestWithFieldsRespectsTags(t *testing.T) {
+	var buf bytes.Buffer
+	sw, err := jsonstreaming.NewStreamWriter(&buf, jsonstreaming.WithFields("id", "name", "empty"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sw.SetRow(tagRow{ID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sw.SetRow(tagRow{ID: 2, Name: "x", Empty: "y"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sw.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := buf.String(), `[{"id":1},{"id":2,"name":"x","empty":"y"}]`; got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
 func TestOutputContainsNoNewlines(t *testing.T) {
 	for _, tc := range []struct {
 		name string
