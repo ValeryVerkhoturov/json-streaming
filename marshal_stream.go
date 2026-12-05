@@ -72,7 +72,7 @@ func NewMarshaler(opts ...MarshalerOption) *Marshaler {
 // encoding/json (Go 1.24+) semantics. A nil channel emits an empty array.
 func (m *Marshaler) MarshalStream(ctx context.Context, w io.Writer, v any) error {
 	rv := reflect.ValueOf(v)
-	for rv.Kind() == reflect.Ptr {
+	for rv.Kind() == reflect.Pointer {
 		if rv.IsNil() {
 			return fmt.Errorf("jsonstreaming: MarshalStream: nil pointer")
 		}
@@ -153,7 +153,7 @@ func (m *Marshaler) writeStruct(ctx context.Context, buf *bufio.Writer, rv refle
 // to struct) whose type transitively contains a channel, it recurses so nested
 // channels stream. Everything else falls back to json.Marshal.
 func (m *Marshaler) writeValue(ctx context.Context, buf *bufio.Writer, fv reflect.Value) error {
-	for fv.Kind() == reflect.Ptr {
+	for fv.Kind() == reflect.Pointer {
 		if fv.IsNil() {
 			_, err := buf.WriteString("null")
 			return err
@@ -196,7 +196,7 @@ func typeContainsChanSeen(t reflect.Type, seen map[reflect.Type]bool) bool {
 	switch t.Kind() {
 	case reflect.Chan:
 		return true
-	case reflect.Ptr:
+	case reflect.Pointer:
 		return typeContainsChanSeen(t.Elem(), seen)
 	case reflect.Struct:
 		for i := 0; i < t.NumField(); i++ {
