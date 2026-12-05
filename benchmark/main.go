@@ -1,4 +1,4 @@
-// Benchmark harness for the github.com/ValeryVerkhoturov/json-streaming
+// Benchmark harness for the github.com/ValeryVerkhoturov/json-streaming/v2
 // library. Flag-driven, one function per file, per-run stats printed via
 // printBenchmarkInfo.
 package main

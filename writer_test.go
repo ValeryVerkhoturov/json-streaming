@@ -5,11 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
 
-	jsonstreaming "github.com/ValeryVerkhoturov/json-streaming"
+	jsonstreaming "github.com/ValeryVerkhoturov/json-streaming/v2"
 )
 
 // row is the shared test fixture used across writer, reader, and marshal
@@ -126,6 +127,66 @@ func TestWithFieldsProjection(t *testing.T) {
 		if _, ok := row["name"]; !ok {
 			t.Errorf("row %d: missing name: %v", i, row)
 		}
+	}
+}
+
+func TestWithFieldsNonObjectRows(t *testing.T) {
+	var buf bytes.Buffer
+	sw, err := jsonstreaming.NewStreamWriter(&buf, jsonstreaming.WithFields("id"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Non-object rows have no top-level keys to filter and pass through as-is.
+	if err := sw.SetRow(42); err != nil {
+		t.Fatal(err)
+	}
+	if err := sw.SetRow("plain"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sw.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := buf.String(), `[42,"plain"]`; got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
+// customObjectRow marshals to a JSON object via a custom marshaler.
+type customObjectRow struct {
+	Public  int
+	Private string
+}
+
+func (r customObjectRow) MarshalJSON() ([]byte, error) {
+	return []byte(fmt.Sprintf(`{"public":%d,"private":%q}`, r.Public, r.Private)), nil
+}
+
+// customScalarRow marshals to a JSON string via a custom marshaler.
+type customScalarRow struct{ V int }
+
+func (r customScalarRow) MarshalJSON() ([]byte, error) {
+	return []byte(fmt.Sprintf(`"scalar-%d"`, r.V)), nil
+}
+
+func TestWithFieldsCustomMarshaler(t *testing.T) {
+	var buf bytes.Buffer
+	sw, err := jsonstreaming.NewStreamWriter(&buf, jsonstreaming.WithFields("public"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Custom marshaler returning an object: top-level keys are filtered.
+	if err := sw.SetRow(customObjectRow{Public: 7, Private: "secret"}); err != nil {
+		t.Fatal(err)
+	}
+	// Custom marshaler returning a non-object: passes through unchanged.
+	if err := sw.SetRow(customScalarRow{V: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sw.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := buf.String(), `[{"public":7},"scalar-3"]`; got != want {
+		t.Fatalf("got %s, want %s", got, want)
 	}
 }
 

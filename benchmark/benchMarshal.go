@@ -1,16 +1,16 @@
 package main
 
 import (
-	"encoding/json"
+	json "encoding/json/v2"
 	"fmt"
 	"os"
 	"runtime"
 	"time"
 )
 
-// benchMarshal is the buffered baseline: build the full []Row in memory then
-// json.Marshal + write it out. Memory usage is bounded by total payload size
-// instead of a fixed stream buffer.
+// benchMarshal is the buffered baseline: build the full []Row in memory
+// then json.Marshal (encoding/json/v2) + write it out. Memory usage is
+// bounded by total payload size instead of a fixed stream buffer.
 func benchMarshal(row, rowLen int) {
 	runtime.GC()
 	startTime := time.Now()

@@ -33,7 +33,7 @@ $bin -func=StreamReader -rows=25600  -buf=$buf
 $bin -func=StreamReader -rows=51200  -buf=$buf
 $bin -func=StreamReader -rows=102400 -buf=$buf
 
-# Marshal (buffered baseline: json.Marshal(full slice))
+# Marshal (buffered baseline: json.Marshal(full slice), encoding/json/v2)
 $bin -func=Marshal -rows=200    -n=6
 $bin -func=Marshal -rows=400    -n=6
 $bin -func=Marshal -rows=800    -n=6
@@ -45,7 +45,7 @@ $bin -func=Marshal -rows=25600  -n=6
 $bin -func=Marshal -rows=51200  -n=6
 $bin -func=Marshal -rows=102400 -n=6
 
-# Unmarshal (buffered baseline reader)
+# Unmarshal (reads the Marshal files)
 $bin -func=Unmarshal -rows=200
 $bin -func=Unmarshal -rows=400
 $bin -func=Unmarshal -rows=800

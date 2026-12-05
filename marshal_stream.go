@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/goccy/go-json"
+	json "encoding/json/v2"
 )
 
 // Marshaler configures how MarshalStream buffers output.
@@ -222,7 +222,6 @@ func streamChannelArray(ctx context.Context, buf *bufio.Writer, ch reflect.Value
 		return err
 	}
 	if !ch.IsNil() {
-		enc := json.NewEncoder(buf)
 		cases := []reflect.SelectCase{
 			{Dir: reflect.SelectRecv, Chan: ch},
 			{Dir: reflect.SelectRecv, Chan: reflect.ValueOf(ctx.Done())},
@@ -242,7 +241,7 @@ func streamChannelArray(ctx context.Context, buf *bufio.Writer, ch reflect.Value
 				}
 			}
 			first = false
-			if err := enc.Encode(val.Interface()); err != nil {
+			if err := json.MarshalWrite(buf, val.Interface()); err != nil {
 				return err
 			}
 		}

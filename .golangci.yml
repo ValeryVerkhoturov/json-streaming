@@ -41,7 +41,7 @@ formatters:
   settings:
     goimports:
       local-prefixes:
-        - github.com/ValeryVerkhoturov/json-streaming
+        - github.com/ValeryVerkhoturov/json-streaming/v2
 
 issues:
   max-issues-per-linter: 0
