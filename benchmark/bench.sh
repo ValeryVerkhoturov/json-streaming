@@ -21,6 +21,18 @@ $bin -func=StreamWriter -rows=25600  -n=6 -buf=$buf
 $bin -func=StreamWriter -rows=51200  -n=6 -buf=$buf
 $bin -func=StreamWriter -rows=102400 -n=6 -buf=$buf
 
+# StreamWriterFields (StreamWriter with WithFields over all 50 fields)
+$bin -func=StreamWriterFields -rows=200    -n=6 -buf=$buf
+$bin -func=StreamWriterFields -rows=400    -n=6 -buf=$buf
+$bin -func=StreamWriterFields -rows=800    -n=6 -buf=$buf
+$bin -func=StreamWriterFields -rows=1600   -n=6 -buf=$buf
+$bin -func=StreamWriterFields -rows=3200   -n=6 -buf=$buf
+$bin -func=StreamWriterFields -rows=6400   -n=6 -buf=$buf
+$bin -func=StreamWriterFields -rows=12800  -n=6 -buf=$buf
+$bin -func=StreamWriterFields -rows=25600  -n=6 -buf=$buf
+$bin -func=StreamWriterFields -rows=51200  -n=6 -buf=$buf
+$bin -func=StreamWriterFields -rows=102400 -n=6 -buf=$buf
+
 # StreamReader (streaming reader over files produced by StreamWriter)
 $bin -func=StreamReader -rows=200    -buf=$buf
 $bin -func=StreamReader -rows=400    -buf=$buf

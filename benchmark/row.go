@@ -1,5 +1,7 @@
 package main
 
+import "fmt"
+
 // Row is the per-element struct used by every benchmark: 50 string fields
 // tagged for JSON, mirroring the 50-cell rows the earlier array-based
 // benchmark shape used but exercising the codec's struct-tag path instead.
@@ -54,6 +56,16 @@ type Row struct {
 	F47 string `json:"f47"`
 	F48 string `json:"f48"`
 	F49 string `json:"f49"`
+}
+
+// allRowFields returns the JSON names of every Row field, for benchmarking
+// StreamWriter with WithFields over the full field set.
+func allRowFields() []string {
+	names := make([]string, 50)
+	for i := range names {
+		names[i] = fmt.Sprintf("f%02d", i)
+	}
+	return names
 }
 
 // makeRow fills every field with a fresh randStringBytes(rowLen). seed is

@@ -147,7 +147,7 @@ func (sw *StreamWriter) projectTopLevelKeys(dst, b []byte) ([]byte, error) {
 	}
 	dst = append(dst, '{')
 	first := true
-	prevEnd := dec.InputOffset() // after '{'; later iterations sit at the ',' before the next key
+	prevEnd := dec.InputOffset()
 	for n := 0; dec.PeekKind() != '}'; n++ {
 		start := prevEnd
 		if n > 0 {
