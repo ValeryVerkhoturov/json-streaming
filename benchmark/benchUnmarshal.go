@@ -1,15 +1,16 @@
 package main
 
 import (
-	"encoding/json"
+	json "encoding/json/v2"
 	"fmt"
 	"os"
 	"runtime"
 	"time"
 )
 
-// benchUnmarshal is the buffered baseline reader: read the entire file into
-// memory then json.Unmarshal into a []Row.
+// benchUnmarshal is the buffered baseline reader: read the entire file
+// produced by benchMarshal into memory then json.Unmarshal
+// (encoding/json/v2) into a []Row.
 func benchUnmarshal(row int) {
 	runtime.GC()
 	startTime := time.Now()

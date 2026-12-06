@@ -8,7 +8,7 @@ import (
 	"runtime"
 	"time"
 
-	jsonstreaming "github.com/ValeryVerkhoturov/json-streaming"
+	jsonstreaming "github.com/ValeryVerkhoturov/json-streaming/v2"
 )
 
 // benchMarshalStream exercises the reflection-driven wrapper: a producer

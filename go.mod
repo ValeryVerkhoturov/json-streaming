@@ -1,5 +1,3 @@
-module github.com/ValeryVerkhoturov/json-streaming
+module github.com/ValeryVerkhoturov/json-streaming/v2
 
-go 1.19
-
-require github.com/goccy/go-json v0.10.6
+go 1.27

@@ -7,13 +7,13 @@ import (
 	"runtime"
 	"time"
 
-	jsonstreaming "github.com/ValeryVerkhoturov/json-streaming"
+	jsonstreaming "github.com/ValeryVerkhoturov/json-streaming/v2"
 )
 
-func benchStreamWriter(row, rowLen, bufSize int) {
+func benchStreamWriter(name string, row, rowLen, bufSize int, opts ...jsonstreaming.WriterOption) {
 	runtime.GC()
 	startTime := time.Now()
-	fileName := fmt.Sprintf("StreamWriter_r%d.json", row)
+	fileName := fmt.Sprintf("%s_r%d.json", name, row)
 
 	f, err := os.Create(fileName)
 	if err != nil {
@@ -25,7 +25,8 @@ func benchStreamWriter(row, rowLen, bufSize int) {
 	// bufio in front of the file so per-SetRow bytes don't hammer the syscall
 	// layer on every row.
 	bw := bufio.NewWriterSize(f, bufSize)
-	sw, err := jsonstreaming.NewStreamWriter(bw, jsonstreaming.WithBufferSize(bufSize))
+	opts = append(opts, jsonstreaming.WithBufferSize(bufSize))
+	sw, err := jsonstreaming.NewStreamWriter(bw, opts...)
 	if err != nil {
 		fmt.Println(err)
 		return

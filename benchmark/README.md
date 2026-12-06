@@ -12,7 +12,7 @@ The script builds the binary, sweeps a size grid
 
 ## Flags
 
-- `-func` — required, benchmark to run.
+- `-func` — required, benchmark to run. `StreamWriterFields` is `StreamWriter` with `WithFields` listing all 50 row fields.
 - `-rows` — number of rows in the array.
 - `-n` — string field length (writer benches only).
 - `-buf` — flush buffer size in **megabytes** for streaming benches (`StreamWriter`, `StreamReader`, `MarshalStream`). Default `1`. Sets both the file-side `bufio` buffer and the library's internal flush buffer (`WithBufferSize` / `WithMarshalerBufferSize`).

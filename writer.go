@@ -2,11 +2,12 @@ package jsonstreaming
 
 import (
 	"bufio"
-	"context"
+	"bytes"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
-
-	"github.com/goccy/go-json"
 )
 
 // DefaultBufferSize is the fixed window of memory the writer holds before
@@ -15,13 +16,16 @@ const DefaultBufferSize = 1 << 20 // 1 MiB
 
 // StreamWriter serializes a JSON array to an io.Writer one element at a time.
 type StreamWriter struct {
-	buf      *bufio.Writer
-	enc      *json.Encoder
-	queryCtx context.Context // non-nil when a field projection is configured
-	started  bool
-	closed   bool
-	count    int
-	err      error
+	buf     *bufio.Writer
+	fields  map[string]struct{}
+	decR    *bytes.Reader
+	dec     *jsontext.Decoder
+	scratch bytes.Buffer
+	proj    []byte
+	count   int
+	err     error
+	started bool
+	closed  bool
 }
 
 // NewStreamWriter wraps w and writes the opening bracket of a JSON array.
@@ -33,19 +37,15 @@ func NewStreamWriter(w io.Writer, opts ...WriterOption) (*StreamWriter, error) {
 		o(&cfg)
 	}
 	buf := bufio.NewWriterSize(w, cfg.bufSize)
-	enc := json.NewEncoder(buf)
 
-	sw := &StreamWriter{buf: buf, enc: enc}
+	sw := &StreamWriter{buf: buf}
 	if len(cfg.fields) > 0 {
-		strs := make([]json.FieldQueryString, len(cfg.fields))
-		for i, f := range cfg.fields {
-			strs[i] = json.FieldQueryString(f)
+		sw.fields = make(map[string]struct{}, len(cfg.fields))
+		for _, f := range cfg.fields {
+			sw.fields[f] = struct{}{}
 		}
-		q, err := json.BuildFieldQuery(strs...)
-		if err != nil {
-			return nil, err
-		}
-		sw.queryCtx = json.SetFieldQueryToContext(context.Background(), q)
+		sw.decR = bytes.NewReader(nil)
+		sw.dec = jsontext.NewDecoder(sw.decR)
 	}
 
 	if _, err := buf.WriteRune('['); err != nil {
@@ -79,9 +79,9 @@ func WithBufferSize(n int) WriterOption {
 //
 //	{"id":1,"name":"a"}
 //
-// Selection is applied via goccy/go-json's FieldQuery. When set, SetRow uses
-// json.MarshalContext under the hood, which allocates a bounded []byte per
-// row — trading the writer's zero-alloc guarantee for projection.
+// When set, SetRow marshals the row to a []byte first and rewrites it
+// keeping only the selected keys. Buffers and the JSON decoder are reused
+// across rows, so steady-state allocations stay near zero.
 func WithFields(names ...string) WriterOption {
 	return func(c *writerConfig) { c.fields = names }
 }
@@ -103,18 +103,24 @@ func (sw *StreamWriter) SetRow(v any) error {
 			return err
 		}
 	}
-	if sw.queryCtx != nil {
-		b, err := json.MarshalContext(sw.queryCtx, v)
+	if sw.fields != nil {
+		sw.scratch.Reset()
+		if err := json.MarshalWrite(&sw.scratch, v); err != nil {
+			sw.err = err
+			return err
+		}
+		b, err := sw.projectTopLevelKeys(sw.proj[:0], sw.scratch.Bytes())
 		if err != nil {
 			sw.err = err
 			return err
 		}
+		sw.proj = b
 		if _, err := sw.buf.Write(b); err != nil {
 			sw.err = err
 			return err
 		}
 	} else {
-		if err := sw.enc.Encode(v); err != nil {
+		if err := json.MarshalWrite(sw.buf, v); err != nil {
 			sw.err = err
 			return err
 		}
@@ -122,6 +128,50 @@ func (sw *StreamWriter) SetRow(v any) error {
 	sw.started = true
 	sw.count++
 	return nil
+}
+
+// projectTopLevelKeys appends to dst a rewrite of the marshaled JSON object
+// b keeping only the top-level keys in sw.fields, preserving their original
+// order. Non-object input is appended unchanged. Kept entries are spliced
+// verbatim from b: b is always compact output from json.MarshalWrite, so the
+// span around a key and its value is exactly "key":value.
+func (sw *StreamWriter) projectTopLevelKeys(dst, b []byte) ([]byte, error) {
+	if len(b) == 0 || b[0] != '{' {
+		return append(dst, b...), nil
+	}
+	sw.decR.Reset(b)
+	dec := sw.dec
+	dec.Reset(sw.decR)
+	if _, err := dec.ReadToken(); err != nil { // consume '{'
+		return nil, fmt.Errorf("jsonstreaming: projection: %w", err)
+	}
+	dst = append(dst, '{')
+	first := true
+	prevEnd := dec.InputOffset()
+	for n := 0; dec.PeekKind() != '}'; n++ {
+		start := prevEnd
+		if n > 0 {
+			start++
+		}
+		name, err := dec.ReadToken()
+		if err != nil {
+			return nil, fmt.Errorf("jsonstreaming: projection: %w", err)
+		}
+		key := name.String()
+		if err := dec.SkipValue(); err != nil {
+			return nil, fmt.Errorf("jsonstreaming: projection: %w", err)
+		}
+		prevEnd = dec.InputOffset()
+		if _, ok := sw.fields[key]; !ok {
+			continue
+		}
+		if !first {
+			dst = append(dst, ',')
+		}
+		dst = append(dst, b[start:prevEnd]...)
+		first = false
+	}
+	return append(dst, '}'), nil
 }
 
 // Flush writes the closing bracket and flushes the buffer downstream. It is

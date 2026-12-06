@@ -5,7 +5,7 @@ Streaming read/write for JSON arrays with constant memory usage.
 - **Writer** emits an array element-by-element into an `io.Writer` through a fixed-size buffer.
 - **Reader** pulls elements one at a time from an `io.Reader` into a caller-owned destination.
 - Neither side accumulates elements internally — memory is bounded by the writer's flush buffer and the size of a single JSON element.
-- Backed by [`goccy/go-json`](https://github.com/goccy/go-json) for ~3× throughput over `encoding/json` at the same allocation profile.
+- Backed by [`encoding/json/v2`](https://pkg.go.dev/encoding/json/v2) and `encoding/json/jsontext` — zero third-party dependencies.
 
 Comparison of standard library and this library streams.
 
@@ -14,10 +14,10 @@ Comparison of standard library and this library streams.
 ## Install
 
 ```sh
-go get github.com/ValeryVerkhoturov/json-streaming
+go get github.com/ValeryVerkhoturov/json-streaming/v2
 ```
 
-Requires Go 1.19+.
+Requires Go 1.27+.
 
 ## Writing
 
@@ -42,7 +42,7 @@ return sw.Flush()
 Options:
 
 - `WithBufferSize(n int)` — override the flush buffer (default 1 MiB).
-- `WithFields(names ...string)` — project each row to only the named top-level JSON fields. Given `{"id":1,"name":"a","secret":"x"}` and `WithFields("id","name")`, emits `{"id":1,"name":"a"}`. Costs a bounded `[]byte` alloc per row.
+- `WithFields(names ...string)` — project each row to only the named top-level JSON fields. Given `{"id":1,"name":"a","secret":"x"}` and `WithFields("id","name")`, emits `{"id":1,"name":"a"}`. Zero steady-state allocs (the scratch buffer and JSON decoder are reused across rows) at ~2-3× the CPU of an unprojected row (see `BenchmarkWriteProjected`).
 
 ### With cancellation
 

@@ -1,4 +1,4 @@
-// Benchmark harness for the github.com/ValeryVerkhoturov/json-streaming
+// Benchmark harness for the github.com/ValeryVerkhoturov/json-streaming/v2
 // library. Flag-driven, one function per file, per-run stats printed via
 // printBenchmarkInfo.
 package main
@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"math/rand"
 	"time"
+
+	jsonstreaming "github.com/ValeryVerkhoturov/json-streaming/v2"
 )
 
 var (
@@ -41,7 +43,10 @@ func main() {
 	}
 	switch funcFlag {
 	case "StreamWriter":
-		benchStreamWriter(rowsFlag, numFlag, bufBytes())
+		benchStreamWriter("StreamWriter", rowsFlag, numFlag, bufBytes())
+	case "StreamWriterFields":
+		benchStreamWriter("StreamWriterFields", rowsFlag, numFlag, bufBytes(),
+			jsonstreaming.WithFields(allRowFields()...))
 	case "StreamReader":
 		benchStreamReader(rowsFlag, bufBytes())
 	case "Marshal":

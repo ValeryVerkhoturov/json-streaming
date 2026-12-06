@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"time"
 
-	jsonstreaming "github.com/ValeryVerkhoturov/json-streaming"
+	jsonstreaming "github.com/ValeryVerkhoturov/json-streaming/v2"
 )
 
 func benchStreamReader(row, bufSize int) {

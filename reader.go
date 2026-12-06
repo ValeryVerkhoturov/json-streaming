@@ -1,11 +1,11 @@
 package jsonstreaming
 
 import (
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
-
-	"github.com/goccy/go-json"
 )
 
 // StreamReader pulls elements from a JSON array one at a time.
@@ -25,7 +25,7 @@ import (
 // The reader materializes at most one element at a time. The decoder's
 // internal buffer grows only to the size of the largest single element.
 type StreamReader struct {
-	dec     *json.Decoder
+	dec     *jsontext.Decoder
 	started bool
 	done    bool
 	err     error
@@ -35,13 +35,12 @@ type StreamReader struct {
 // NewStreamReader wraps r and consumes the opening bracket of a JSON array.
 // It returns an error if the top-level value is not an array.
 func NewStreamReader(r io.Reader) (*StreamReader, error) {
-	dec := json.NewDecoder(r)
-	tok, err := dec.Token()
+	dec := jsontext.NewDecoder(r)
+	tok, err := dec.ReadToken()
 	if err != nil {
 		return nil, fmt.Errorf("jsonstreaming: read opening token: %w", err)
 	}
-	delim, ok := tok.(json.Delim)
-	if !ok || delim != '[' {
+	if tok.Kind() != '[' {
 		return nil, fmt.Errorf("jsonstreaming: expected '[', got %v", tok)
 	}
 	return &StreamReader{dec: dec}, nil
@@ -54,8 +53,8 @@ func (sr *StreamReader) Next() bool {
 	if sr.err != nil || sr.done {
 		return false
 	}
-	if !sr.dec.More() {
-		if _, err := sr.dec.Token(); err != nil && !errors.Is(err, io.EOF) {
+	if sr.dec.PeekKind() == ']' {
+		if _, err := sr.dec.ReadToken(); err != nil {
 			sr.err = err
 		}
 		sr.done = true
@@ -74,7 +73,7 @@ func (sr *StreamReader) Decode(v any) error {
 	if !sr.started {
 		return errors.New("jsonstreaming: Decode called before Next")
 	}
-	if err := sr.dec.Decode(v); err != nil {
+	if err := json.UnmarshalDecode(sr.dec, v); err != nil {
 		sr.err = err
 		return err
 	}

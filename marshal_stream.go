@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/goccy/go-json"
+	json "encoding/json/v2"
 )
 
 // Marshaler configures how MarshalStream buffers output.
@@ -72,7 +72,7 @@ func NewMarshaler(opts ...MarshalerOption) *Marshaler {
 // encoding/json (Go 1.24+) semantics. A nil channel emits an empty array.
 func (m *Marshaler) MarshalStream(ctx context.Context, w io.Writer, v any) error {
 	rv := reflect.ValueOf(v)
-	for rv.Kind() == reflect.Ptr {
+	for rv.Kind() == reflect.Pointer {
 		if rv.IsNil() {
 			return fmt.Errorf("jsonstreaming: MarshalStream: nil pointer")
 		}
@@ -153,7 +153,7 @@ func (m *Marshaler) writeStruct(ctx context.Context, buf *bufio.Writer, rv refle
 // to struct) whose type transitively contains a channel, it recurses so nested
 // channels stream. Everything else falls back to json.Marshal.
 func (m *Marshaler) writeValue(ctx context.Context, buf *bufio.Writer, fv reflect.Value) error {
-	for fv.Kind() == reflect.Ptr {
+	for fv.Kind() == reflect.Pointer {
 		if fv.IsNil() {
 			_, err := buf.WriteString("null")
 			return err
@@ -196,7 +196,7 @@ func typeContainsChanSeen(t reflect.Type, seen map[reflect.Type]bool) bool {
 	switch t.Kind() {
 	case reflect.Chan:
 		return true
-	case reflect.Ptr:
+	case reflect.Pointer:
 		return typeContainsChanSeen(t.Elem(), seen)
 	case reflect.Struct:
 		for i := 0; i < t.NumField(); i++ {
@@ -222,7 +222,6 @@ func streamChannelArray(ctx context.Context, buf *bufio.Writer, ch reflect.Value
 		return err
 	}
 	if !ch.IsNil() {
-		enc := json.NewEncoder(buf)
 		cases := []reflect.SelectCase{
 			{Dir: reflect.SelectRecv, Chan: ch},
 			{Dir: reflect.SelectRecv, Chan: reflect.ValueOf(ctx.Done())},
@@ -242,7 +241,7 @@ func streamChannelArray(ctx context.Context, buf *bufio.Writer, ch reflect.Value
 				}
 			}
 			first = false
-			if err := enc.Encode(val.Interface()); err != nil {
+			if err := json.MarshalWrite(buf, val.Interface()); err != nil {
 				return err
 			}
 		}

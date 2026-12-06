@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	jsonstreaming "github.com/ValeryVerkhoturov/json-streaming"
+	jsonstreaming "github.com/ValeryVerkhoturov/json-streaming/v2"
 )
 
 func TestEmptyArray(t *testing.T) {
