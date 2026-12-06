@@ -173,7 +173,7 @@ func TestMarshalStreamCancelsStalledProducer(t *testing.T) {
 	type resp struct {
 		Rows <-chan row `json:"rows"`
 	}
-	ch := make(chan row) // no sender, no close — reflect.Recv would block forever
+	ch := make(chan row)
 	ctx, cancel := context.WithCancel(t.Context())
 
 	done := make(chan error, 1)
@@ -215,7 +215,6 @@ func TestMarshalStreamNoGoroutineLeak(t *testing.T) {
 		}
 	}
 
-	// Give the runtime a moment to reap anything transient.
 	for i := 0; i < 20; i++ {
 		if runtime.NumGoroutine() <= baseline {
 			break
@@ -253,7 +252,6 @@ func TestMarshalStreamCancelStopsProducer(t *testing.T) {
 			}
 		}()
 
-		// Consume a bit, then cancel mid-stream.
 		go func() {
 			time.Sleep(2 * time.Millisecond)
 			cancel()
@@ -408,8 +406,6 @@ func TestMarshalStreamEmbeddedPromotion(t *testing.T) {
 // shallower field shadows a same-named deeper one, and a same-depth conflict
 // drops the name unless exactly one candidate is tagged.
 func TestMarshalStreamEmbeddedConflicts(t *testing.T) {
-	// Same-depth conflict via reflect.StructOf: a literal type with two
-	// embedded `json:"foo"` fields would trip go vet's structtag check.
 	deepA := reflect.TypeOf(struct {
 		Foo int `json:"foo"`
 	}{})
