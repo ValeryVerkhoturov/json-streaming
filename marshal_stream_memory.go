@@ -122,7 +122,8 @@ func (mem *MarshallerMemory) buildStructMeta(t reflect.Type) (*structMeta, error
 			if err != nil {
 				return nil, fmt.Errorf("jsonstreaming: quote field name %q: %w", name, err)
 			}
-			fm.prefix = append(quoted, ':')
+			quoted = append(quoted, ':')
+			fm.prefix = quoted
 			if ft := f.Type; ft.Kind() == reflect.Chan {
 				fm.isChan = true
 				fm.sendOnly = ft.ChanDir()&reflect.RecvDir == 0
