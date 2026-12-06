@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"io"
 	"reflect"
-	"strings"
-	"sync"
 
 	json "encoding/json/v2"
 )
@@ -15,6 +13,7 @@ import (
 // Marshaler configures how MarshalStream buffers output.
 type Marshaler struct {
 	bufSize int
+	memory  *MarshallerMemory
 }
 
 // MarshalerOption customizes a Marshaler at construction time.
@@ -30,9 +29,19 @@ func WithMarshalerBufferSize(n int) MarshalerOption {
 	}
 }
 
+// WithMarshalerMemory sets the cache store used by MarshalStream. When
+// unset, each Marshaler uses its own freshly created store.
+func WithMarshalerMemory(mem *MarshallerMemory) MarshalerOption {
+	return func(m *Marshaler) {
+		if mem != nil {
+			m.memory = mem
+		}
+	}
+}
+
 // NewMarshaler returns a Marshaler configured with the given options.
 func NewMarshaler(opts ...MarshalerOption) *Marshaler {
-	m := &Marshaler{bufSize: DefaultBufferSize}
+	m := &Marshaler{bufSize: DefaultBufferSize, memory: &MarshallerMemory{}}
 	for _, o := range opts {
 		o(m)
 	}
@@ -70,6 +79,12 @@ func NewMarshaler(opts ...MarshalerOption) *Marshaler {
 // whose value is the zero value; `,omitzero` additionally invokes a custom
 // `IsZero() bool` method when the field type defines one, matching stdlib
 // encoding/json (Go 1.24+) semantics. A nil channel emits an empty array.
+//
+// Anonymous struct fields (or pointers to struct) without a tag name are
+// promoted like stdlib encoding/json: their fields are inlined into the
+// parent object, shallower fields shadow deeper ones of the same name, and
+// same-depth name conflicts are dropped. Promoted fields reached through a
+// nil embedded pointer are skipped.
 func (m *Marshaler) MarshalStream(ctx context.Context, w io.Writer, v any) error {
 	rv := reflect.ValueOf(v)
 	for rv.Kind() == reflect.Pointer {
@@ -100,23 +115,27 @@ func (m *Marshaler) writeStruct(ctx context.Context, buf *bufio.Writer, rv refle
 	if err := buf.WriteByte('{'); err != nil {
 		return err
 	}
-	t := rv.Type()
+	meta, err := m.memory.cachedStructMeta(rv.Type())
+	if err != nil {
+		return err
+	}
 	first := true
-	for i := 0; i < t.NumField(); i++ {
-		f := t.Field(i)
-		if !f.IsExported() {
+	for _, fm := range meta.fields {
+		fv, ok := fieldByIndex(rv, fm.index)
+		if !ok {
 			continue
 		}
-		name, omitempty, omitzero, skip := parseJSONTag(f)
-		if skip {
+		if fm.omitempty && fv.IsZero() {
 			continue
 		}
-		fv := rv.Field(i)
-		if omitempty && fv.IsZero() {
-			continue
-		}
-		if omitzero && isZeroValue(fv) {
-			continue
+		if fm.omitzero {
+			if fm.unexported {
+				if fv.IsZero() {
+					continue
+				}
+			} else if isZeroValue(fv) {
+				continue
+			}
 		}
 
 		if !first {
@@ -126,95 +145,43 @@ func (m *Marshaler) writeStruct(ctx context.Context, buf *bufio.Writer, rv refle
 		}
 		first = false
 
-		if err := writeJSONString(buf, name); err != nil {
-			return err
-		}
-		if err := buf.WriteByte(':'); err != nil {
+		if _, err := buf.Write(fm.prefix); err != nil {
 			return err
 		}
 
-		if fv.Kind() == reflect.Chan {
-			if dir := fv.Type().ChanDir(); dir&reflect.RecvDir == 0 {
-				return fmt.Errorf("jsonstreaming: field %q: channel is send-only", f.Name)
+		switch {
+		case fm.isChan:
+			if fm.sendOnly {
+				return fmt.Errorf("jsonstreaming: field %q: channel is send-only", fm.goName)
 			}
 			if err := streamChannelArray(ctx, buf, fv); err != nil {
 				return err
 			}
-			continue
-		}
-		if err := m.writeValue(ctx, buf, fv); err != nil {
-			return err
+		case fm.viaStruct:
+			nilPtr := false
+			for fv.Kind() == reflect.Pointer {
+				if fv.IsNil() {
+					if _, err := buf.WriteString("null"); err != nil {
+						return err
+					}
+					nilPtr = true
+					break
+				}
+				fv = fv.Elem()
+			}
+			if nilPtr {
+				continue
+			}
+			if err := m.writeStruct(ctx, buf, fv); err != nil {
+				return err
+			}
+		default:
+			if err := json.MarshalWrite(buf, fv.Interface()); err != nil {
+				return err
+			}
 		}
 	}
 	return buf.WriteByte('}')
-}
-
-// writeValue writes a non-channel field. If the value is a struct (or pointer
-// to struct) whose type transitively contains a channel, it recurses so nested
-// channels stream. Everything else falls back to json.Marshal.
-func (m *Marshaler) writeValue(ctx context.Context, buf *bufio.Writer, fv reflect.Value) error {
-	for fv.Kind() == reflect.Pointer {
-		if fv.IsNil() {
-			_, err := buf.WriteString("null")
-			return err
-		}
-		fv = fv.Elem()
-	}
-	if fv.Kind() == reflect.Struct && typeContainsChan(fv.Type()) {
-		return m.writeStruct(ctx, buf, fv)
-	}
-	b, err := json.Marshal(fv.Interface())
-	if err != nil {
-		return err
-	}
-	_, err = buf.Write(b)
-	return err
-}
-
-// containsChanCache memoizes typeContainsChan since MarshalStream is often
-// called repeatedly with the same top-level type.
-var containsChanCache sync.Map // map[reflect.Type]bool
-
-// typeContainsChan reports whether t is, or transitively holds, a chan through
-// struct fields and pointer indirection. Slices, maps, arrays, and interfaces
-// are treated as opaque: nested channels reached only through them are not
-// streamed (json.Marshal would fail on them, which is the same as before).
-func typeContainsChan(t reflect.Type) bool {
-	if v, ok := containsChanCache.Load(t); ok {
-		return v.(bool)
-	}
-	result := typeContainsChanSeen(t, map[reflect.Type]bool{})
-	containsChanCache.Store(t, result)
-	return result
-}
-
-func typeContainsChanSeen(t reflect.Type, seen map[reflect.Type]bool) bool {
-	if seen[t] {
-		return false
-	}
-	seen[t] = true
-	switch t.Kind() {
-	case reflect.Chan:
-		return true
-	case reflect.Pointer:
-		return typeContainsChanSeen(t.Elem(), seen)
-	case reflect.Struct:
-		for i := 0; i < t.NumField(); i++ {
-			f := t.Field(i)
-			if !f.IsExported() {
-				continue
-			}
-			if typeContainsChanSeen(f.Type, seen) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// MarshalStream is a convenience for NewMarshaler().MarshalStream(ctx, w, v).
-func MarshalStream(ctx context.Context, w io.Writer, v any) error {
-	return NewMarshaler().MarshalStream(ctx, w, v)
 }
 
 func streamChannelArray(ctx context.Context, buf *bufio.Writer, ch reflect.Value) error {
@@ -262,30 +229,6 @@ func (c *ctxWriter) Write(p []byte) (int, error) {
 	return c.w.Write(p)
 }
 
-func parseJSONTag(f reflect.StructField) (name string, omitempty, omitzero, skip bool) {
-	tag := f.Tag.Get("json")
-	if tag == "-" {
-		return "", false, false, true
-	}
-	if tag == "" {
-		return f.Name, false, false, false
-	}
-	parts := strings.Split(tag, ",")
-	name = parts[0]
-	if name == "" {
-		name = f.Name
-	}
-	for _, p := range parts[1:] {
-		switch p {
-		case "omitempty":
-			omitempty = true
-		case "omitzero":
-			omitzero = true
-		}
-	}
-	return name, omitempty, omitzero, false
-}
-
 // isZeroValue mirrors encoding/json's ,omitzero semantics: if the value's type
 // (or its addressable pointer receiver) defines `IsZero() bool`, that method
 // decides; otherwise reflect.Value.IsZero applies.
@@ -299,13 +242,4 @@ func isZeroValue(v reflect.Value) bool {
 		}
 	}
 	return v.IsZero()
-}
-
-func writeJSONString(buf *bufio.Writer, s string) error {
-	b, err := json.Marshal(s)
-	if err != nil {
-		return err
-	}
-	_, err = buf.Write(b)
-	return err
 }
