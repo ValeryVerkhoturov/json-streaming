@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"context"
 	"fmt"
 	"os"
 	"runtime"
@@ -38,7 +37,7 @@ func benchMarshalStream(row, rowLen, bufSize int) {
 		Rows <-chan Row `json:"rows"`
 	}
 	m := jsonstreaming.NewMarshaler(jsonstreaming.WithMarshalerBufferSize(bufSize))
-	if err := m.MarshalStream(context.Background(), bw, resp{Rows: ch}); err != nil {
+	if err := m.MarshalStream(t.Context(), bw, resp{Rows: ch}); err != nil {
 		fmt.Println(err)
 		return
 	}
