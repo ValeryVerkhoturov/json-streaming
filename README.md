@@ -42,7 +42,7 @@ return sw.Flush()
 Options:
 
 - `WithBufferSize(n int)` — override the flush buffer (default 1 MiB).
-- `WithFields(names ...string)` — project each row to only the named top-level JSON fields. Given `{"id":1,"name":"a","secret":"x"}` and `WithFields("id","name")`, emits `{"id":1,"name":"a"}`. Costs a bounded `[]byte` alloc per row and ~2.5-3× the CPU of an unprojected row (see `BenchmarkWriteProjected`); still >1M small rows/s per core.
+- `WithFields(names ...string)` — project each row to only the named top-level JSON fields. Given `{"id":1,"name":"a","secret":"x"}` and `WithFields("id","name")`, emits `{"id":1,"name":"a"}`. Zero steady-state allocs (the scratch buffer and JSON decoder are reused across rows) at ~2-3× the CPU of an unprojected row (see `BenchmarkWriteProjected`).
 
 ### With cancellation
 

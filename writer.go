@@ -18,6 +18,8 @@ const DefaultBufferSize = 1 << 20 // 1 MiB
 type StreamWriter struct {
 	buf     *bufio.Writer
 	fields  map[string]struct{}
+	decR    *bytes.Reader
+	dec     *jsontext.Decoder
 	scratch bytes.Buffer
 	proj    []byte
 	count   int
@@ -42,6 +44,8 @@ func NewStreamWriter(w io.Writer, opts ...WriterOption) (*StreamWriter, error) {
 		for _, f := range cfg.fields {
 			sw.fields[f] = struct{}{}
 		}
+		sw.decR = bytes.NewReader(nil)
+		sw.dec = jsontext.NewDecoder(sw.decR)
 	}
 
 	if _, err := buf.WriteRune('['); err != nil {
@@ -76,8 +80,8 @@ func WithBufferSize(n int) WriterOption {
 //	{"id":1,"name":"a"}
 //
 // When set, SetRow marshals the row to a []byte first and rewrites it
-// keeping only the selected keys — a bounded allocation per row, trading the
-// writer's zero-alloc guarantee for projection.
+// keeping only the selected keys. Buffers and the JSON decoder are reused
+// across rows, so steady-state allocations stay near zero.
 func WithFields(names ...string) WriterOption {
 	return func(c *writerConfig) { c.fields = names }
 }
@@ -105,7 +109,7 @@ func (sw *StreamWriter) SetRow(v any) error {
 			sw.err = err
 			return err
 		}
-		b, err := projectTopLevelKeys(sw.proj[:0], sw.scratch.Bytes(), sw.fields)
+		b, err := sw.projectTopLevelKeys(sw.proj[:0], sw.scratch.Bytes())
 		if err != nil {
 			sw.err = err
 			return err
@@ -127,15 +131,17 @@ func (sw *StreamWriter) SetRow(v any) error {
 }
 
 // projectTopLevelKeys appends to dst a rewrite of the marshaled JSON object
-// b keeping only the top-level keys in keep, preserving their original order.
-// Non-object input is appended unchanged. Kept entries are spliced verbatim
-// from b: b is always compact output from json.MarshalWrite, so the span
-// around a key and its value is exactly "key":value.
-func projectTopLevelKeys(dst, b []byte, keep map[string]struct{}) ([]byte, error) {
+// b keeping only the top-level keys in sw.fields, preserving their original
+// order. Non-object input is appended unchanged. Kept entries are spliced
+// verbatim from b: b is always compact output from json.MarshalWrite, so the
+// span around a key and its value is exactly "key":value.
+func (sw *StreamWriter) projectTopLevelKeys(dst, b []byte) ([]byte, error) {
 	if len(b) == 0 || b[0] != '{' {
 		return append(dst, b...), nil
 	}
-	dec := jsontext.NewDecoder(bytes.NewReader(b))
+	sw.decR.Reset(b)
+	dec := sw.dec
+	dec.Reset(sw.decR)
 	if _, err := dec.ReadToken(); err != nil { // consume '{'
 		return nil, fmt.Errorf("jsonstreaming: projection: %w", err)
 	}
@@ -156,7 +162,7 @@ func projectTopLevelKeys(dst, b []byte, keep map[string]struct{}) ([]byte, error
 			return nil, fmt.Errorf("jsonstreaming: projection: %w", err)
 		}
 		prevEnd = dec.InputOffset()
-		if _, ok := keep[key]; !ok {
+		if _, ok := sw.fields[key]; !ok {
 			continue
 		}
 		if !first {
