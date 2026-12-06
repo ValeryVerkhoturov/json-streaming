@@ -30,7 +30,7 @@ func WithMarshalerBufferSize(n int) MarshalerOption {
 }
 
 // WithMarshalerMemory sets the cache store used by MarshalStream. When
-// unset, a process-wide shared store is used.
+// unset, each Marshaler uses its own freshly created store.
 func WithMarshalerMemory(mem *MarshallerMemory) MarshalerOption {
 	return func(m *Marshaler) {
 		if mem != nil {
@@ -41,7 +41,7 @@ func WithMarshalerMemory(mem *MarshallerMemory) MarshalerOption {
 
 // NewMarshaler returns a Marshaler configured with the given options.
 func NewMarshaler(opts ...MarshalerOption) *Marshaler {
-	m := &Marshaler{bufSize: DefaultBufferSize}
+	m := &Marshaler{bufSize: DefaultBufferSize, memory: &MarshallerMemory{}}
 	for _, o := range opts {
 		o(m)
 	}
@@ -108,17 +108,6 @@ func (m *Marshaler) MarshalStream(ctx context.Context, w io.Writer, v any) error
 	return buf.Flush()
 }
 
-// sharedMarshallerMemory backs Marshalers created without
-// WithMarshalerMemory.
-var sharedMarshallerMemory = &MarshallerMemory{}
-
-func (m *Marshaler) mem() *MarshallerMemory {
-	if m.memory != nil {
-		return m.memory
-	}
-	return sharedMarshallerMemory
-}
-
 // writeStruct emits an rv (a struct value) as a JSON object, streaming any
 // channel fields and recursing into struct-typed fields whose type contains
 // a channel.
@@ -126,7 +115,7 @@ func (m *Marshaler) writeStruct(ctx context.Context, buf *bufio.Writer, rv refle
 	if err := buf.WriteByte('{'); err != nil {
 		return err
 	}
-	meta, err := m.mem().cachedStructMeta(rv.Type())
+	meta, err := m.memory.cachedStructMeta(rv.Type())
 	if err != nil {
 		return err
 	}
@@ -193,11 +182,6 @@ func (m *Marshaler) writeStruct(ctx context.Context, buf *bufio.Writer, rv refle
 		}
 	}
 	return buf.WriteByte('}')
-}
-
-// MarshalStream is a convenience for NewMarshaler().MarshalStream(ctx, w, v).
-func MarshalStream(ctx context.Context, w io.Writer, v any) error {
-	return NewMarshaler().MarshalStream(ctx, w, v)
 }
 
 func streamChannelArray(ctx context.Context, buf *bufio.Writer, ch reflect.Value) error {

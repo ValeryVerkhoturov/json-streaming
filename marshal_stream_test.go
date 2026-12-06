@@ -27,7 +27,7 @@ func TestMarshalStream(t *testing.T) {
 	close(ch)
 
 	var buf bytes.Buffer
-	if err := jsonstreaming.MarshalStream(context.Background(), &buf, resp{Status: "ok", Rows: ch, Total: 3}); err != nil {
+	if err := jsonstreaming.NewMarshaler().MarshalStream(context.Background(), &buf, resp{Status: "ok", Rows: ch, Total: 3}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -64,7 +64,7 @@ func TestMarshalStreamMultipleChannels(t *testing.T) {
 	close(logs)
 
 	var buf bytes.Buffer
-	if err := jsonstreaming.MarshalStream(context.Background(), &buf, resp{
+	if err := jsonstreaming.NewMarshaler().MarshalStream(context.Background(), &buf, resp{
 		Users: users,
 		Meta:  "hi",
 		Logs:  logs,
@@ -96,7 +96,7 @@ func TestMarshalStreamNilChannel(t *testing.T) {
 		Rows <-chan row `json:"rows"`
 	}
 	var buf bytes.Buffer
-	if err := jsonstreaming.MarshalStream(context.Background(), &buf, resp{Rows: nil}); err != nil {
+	if err := jsonstreaming.NewMarshaler().MarshalStream(context.Background(), &buf, resp{Rows: nil}); err != nil {
 		t.Fatal(err)
 	}
 	if got := buf.String(); got != `{"rows":[]}` {
@@ -113,7 +113,7 @@ func TestMarshalStreamTagOptions(t *testing.T) {
 		Present string `json:"present,omitempty"`
 	}
 	var buf bytes.Buffer
-	if err := jsonstreaming.MarshalStream(context.Background(), &buf, resp{Keep: "k", Rename: "r", Skip: "s", Present: "p"}); err != nil {
+	if err := jsonstreaming.NewMarshaler().MarshalStream(context.Background(), &buf, resp{Keep: "k", Rename: "r", Skip: "s", Present: "p"}); err != nil {
 		t.Fatal(err)
 	}
 	var out map[string]any
@@ -132,7 +132,7 @@ func TestMarshalStreamTagOptions(t *testing.T) {
 }
 
 func TestMarshalStreamRejectsNonStruct(t *testing.T) {
-	if err := jsonstreaming.MarshalStream(context.Background(), io.Discard, 42); err == nil {
+	if err := jsonstreaming.NewMarshaler().MarshalStream(context.Background(), io.Discard, 42); err == nil {
 		t.Fatal("expected error for non-struct")
 	}
 }
@@ -178,7 +178,7 @@ func TestMarshalStreamCancelsStalledProducer(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- jsonstreaming.MarshalStream(ctx, io.Discard, resp{Rows: ch})
+		done <- jsonstreaming.NewMarshaler().MarshalStream(ctx, io.Discard, resp{Rows: ch})
 	}()
 
 	// Give the goroutine a beat to reach the receive.
@@ -210,7 +210,7 @@ func TestMarshalStreamNoGoroutineLeak(t *testing.T) {
 			ch <- row{ID: j}
 		}
 		close(ch)
-		if err := jsonstreaming.MarshalStream(context.Background(), io.Discard, resp{Rows: ch}); err != nil {
+		if err := jsonstreaming.NewMarshaler().MarshalStream(context.Background(), io.Discard, resp{Rows: ch}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -259,7 +259,7 @@ func TestMarshalStreamCancelStopsProducer(t *testing.T) {
 			cancel()
 		}()
 
-		err := jsonstreaming.MarshalStream(ctx, io.Discard, resp{Rows: ch})
+		err := jsonstreaming.NewMarshaler().MarshalStream(ctx, io.Discard, resp{Rows: ch})
 		if err != nil && !errors.Is(err, context.Canceled) {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -293,7 +293,7 @@ func TestMarshalStreamNestedStructChannel(t *testing.T) {
 	close(ch)
 
 	var buf bytes.Buffer
-	if err := jsonstreaming.MarshalStream(context.Background(), &buf,
+	if err := jsonstreaming.NewMarshaler().MarshalStream(context.Background(), &buf,
 		resp{Data: payload{Status: "ok", Rows: ch, Total: 2}}); err != nil {
 		t.Fatal(err)
 	}
@@ -338,7 +338,7 @@ func TestMarshalStreamNestedPointerToStructChannel(t *testing.T) {
 	close(ch)
 
 	var buf bytes.Buffer
-	if err := jsonstreaming.MarshalStream(context.Background(), &buf,
+	if err := jsonstreaming.NewMarshaler().MarshalStream(context.Background(), &buf,
 		resp{Data: &payload{Rows: ch}, Nil: nil}); err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func TestMarshalStreamCancelsPreCall(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	err := jsonstreaming.MarshalStream(ctx, io.Discard, resp{})
+	err := jsonstreaming.NewMarshaler().MarshalStream(ctx, io.Discard, resp{})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled, got %v", err)
 	}
@@ -395,7 +395,7 @@ func TestMarshalStreamEmbeddedPromotion(t *testing.T) {
 	close(ch)
 
 	var buf bytes.Buffer
-	if err := jsonstreaming.MarshalStream(context.Background(), &buf,
+	if err := jsonstreaming.NewMarshaler().MarshalStream(context.Background(), &buf,
 		resp{base: base{ID: 7, Rows: ch}, Status: "ok"}); err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +425,7 @@ func TestMarshalStreamEmbeddedConflicts(t *testing.T) {
 	cv.Field(1).Field(0).SetString("s")
 
 	var buf bytes.Buffer
-	if err := jsonstreaming.MarshalStream(context.Background(), &buf, cv.Interface()); err != nil {
+	if err := jsonstreaming.NewMarshaler().MarshalStream(context.Background(), &buf, cv.Interface()); err != nil {
 		t.Fatal(err)
 	}
 	if got := buf.String(); got != `{}` {
@@ -440,7 +440,7 @@ func TestMarshalStreamEmbeddedConflicts(t *testing.T) {
 		Foo bool `json:"foo"`
 	}
 	buf.Reset()
-	if err := jsonstreaming.MarshalStream(context.Background(), &buf,
+	if err := jsonstreaming.NewMarshaler().MarshalStream(context.Background(), &buf,
 		shadow{deepC: deepC{Foo: 1}, Foo: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -453,7 +453,7 @@ func TestMarshalStreamEmbeddedConflicts(t *testing.T) {
 		Foo string `json:"foo"`
 	}
 	buf.Reset()
-	if err := jsonstreaming.MarshalStream(context.Background(), &buf,
+	if err := jsonstreaming.NewMarshaler().MarshalStream(context.Background(), &buf,
 		taggedB{deepC: deepC{Foo: 1}, Foo: "s"}); err != nil {
 		t.Fatal(err)
 	}
@@ -473,7 +473,7 @@ func TestMarshalStreamEmbeddedNilPointer(t *testing.T) {
 		Y int `json:"y"`
 	}
 	var buf bytes.Buffer
-	if err := jsonstreaming.MarshalStream(context.Background(), &buf, resp{Y: 2}); err != nil {
+	if err := jsonstreaming.NewMarshaler().MarshalStream(context.Background(), &buf, resp{Y: 2}); err != nil {
 		t.Fatal(err)
 	}
 	if got := buf.String(); got != `{"y":2}` {
@@ -491,7 +491,7 @@ func TestMarshalStreamEmbeddedTagged(t *testing.T) {
 		inner `json:"inner"`
 	}
 	var buf bytes.Buffer
-	if err := jsonstreaming.MarshalStream(context.Background(), &buf, resp{inner: inner{X: 5}}); err != nil {
+	if err := jsonstreaming.NewMarshaler().MarshalStream(context.Background(), &buf, resp{inner: inner{X: 5}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := buf.String(); got != `{"inner":{"x":5}}` {
@@ -500,8 +500,7 @@ func TestMarshalStreamEmbeddedTagged(t *testing.T) {
 }
 
 // TestMarshalStreamCustomMemory exercises WithMarshalerMemory: an isolated
-// cache store produces identical output, and discarding it does not disturb
-// marshalers on the shared store.
+// cache store produces identical output to a Marshaler on the default store.
 func TestMarshalStreamCustomMemory(t *testing.T) {
 	type resp struct {
 		Rows <-chan row `json:"rows"`
@@ -521,7 +520,8 @@ func TestMarshalStreamCustomMemory(t *testing.T) {
 	if got, want := run(isolated), `{"rows":[{"id":1,"name":"a"}]}`; got != want {
 		t.Fatalf("isolated memory: got %s, want %s", got, want)
 	}
+	// Second call hits the warm isolated cache; a fresh default store must agree.
 	if got, want := run(isolated), run(jsonstreaming.NewMarshaler()); got != want {
-		t.Fatalf("warm isolated %s != shared %s", got, want)
+		t.Fatalf("warm isolated %s != default %s", got, want)
 	}
 }

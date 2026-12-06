@@ -117,45 +117,6 @@ for sr.Next() {
 return sr.Err()
 ```
 
-## Wrapping a stream in a JSON object
-
-`MarshalStream` writes a struct as a JSON object; any field whose kind is `chan` (with receive direction) is streamed as a JSON array, receiving until the channel closes. Every other field goes through the normal codec.
-
-Unlike the primitives, `MarshalStream` takes a `context.Context` — the library drives the channel receive internally, so cancellation cannot come from outside. Cancelling `ctx` preempts a stalled producer (via `reflect.Select`) and any pending write to `w`.
-
-```go
-type Response struct {
-    Status string     `json:"status"`
-    Rows   <-chan Row `json:"rows"`
-    Total  int        `json:"total"`
-}
-
-ch := make(chan Row)
-go func() {
-    defer close(ch)
-    for _, r := range source {
-        select {
-        case <-ctx.Done():
-            return
-        case ch <- r:
-        }
-    }
-}()
-
-m := jsonstreaming.NewMarshaler()
-return m.MarshalStream(ctx, w, Response{Status: "ok", Rows: ch, Total: len(source)})
-// {"status":"ok","rows":[{"id":1,...},{"id":2,...},...],"total":N}
-```
-
-Reuse one `*Marshaler` across many calls to share the configured buffer. Options:
-
-- `WithMarshalerBufferSize(n int)` — override the flush buffer (default 1 MiB, `DefaultBufferSize`).
-- `WithMarshalerMemory(mem *MarshallerMemory)` — use an isolated cache store for per-type field plans and channel detection. Caches are never evicted; when marshaling many ad-hoc types (e.g. built with `reflect.StructOf`), swap in a fresh `MarshallerMemory` to release them. Default: a process-wide shared store.
-
-The package-level `jsonstreaming.MarshalStream(ctx, w, v)` is a shorthand for `NewMarshaler().MarshalStream(ctx, w, v)` — same behaviour with defaults.
-
-Field names come from `json:"..."` tags; `,omitempty` (via `reflect.Value.IsZero`) and `-` are honored. A nil channel emits `[]`.
-
 ## Memory model
 
 Reusing the same destination pointer across `SetRow` / `Decode` calls keeps per-row work in already-owned memory. The writer never buffers more than `bufSize` bytes before flushing; the reader's internal buffer grows only to the size of the largest single element.
