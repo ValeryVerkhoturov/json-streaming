@@ -150,6 +150,7 @@ return m.MarshalStream(ctx, w, Response{Status: "ok", Rows: ch, Total: len(sourc
 Reuse one `*Marshaler` across many calls to share the configured buffer. Options:
 
 - `WithMarshalerBufferSize(n int)` — override the flush buffer (default 1 MiB, `DefaultBufferSize`).
+- `WithMarshalerMemory(mem *MarshallerMemory)` — use an isolated cache store for per-type field plans and channel detection. Caches are never evicted; when marshaling many ad-hoc types (e.g. built with `reflect.StructOf`), swap in a fresh `MarshallerMemory` to release them. Default: a process-wide shared store.
 
 The package-level `jsonstreaming.MarshalStream(ctx, w, v)` is a shorthand for `NewMarshaler().MarshalStream(ctx, w, v)` — same behaviour with defaults.
 

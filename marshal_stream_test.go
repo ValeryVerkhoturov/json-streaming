@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"reflect"
 	"runtime"
 	"testing"
 	"time"
@@ -373,5 +374,154 @@ func TestMarshalStreamCancelsPreCall(t *testing.T) {
 	err := jsonstreaming.MarshalStream(ctx, io.Discard, resp{})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+}
+
+// TestMarshalStreamEmbeddedPromotion checks that anonymous struct fields are
+// inlined like stdlib encoding/json, and that a channel inside an embedded
+// struct still streams.
+func TestMarshalStreamEmbeddedPromotion(t *testing.T) {
+	type base struct {
+		ID   int        `json:"id"`
+		Rows <-chan row `json:"rows"`
+	}
+	type resp struct {
+		base
+		Status string `json:"status"`
+	}
+	ch := make(chan row, 2)
+	ch <- row{ID: 1}
+	ch <- row{ID: 2}
+	close(ch)
+
+	var buf bytes.Buffer
+	if err := jsonstreaming.MarshalStream(context.Background(), &buf,
+		resp{base: base{ID: 7, Rows: ch}, Status: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := buf.String(), `{"id":7,"rows":[{"id":1,"name":""},{"id":2,"name":""}],"status":"ok"}`; got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+}
+
+// TestMarshalStreamEmbeddedConflicts checks stdlib's dominant-field rule: a
+// shallower field shadows a same-named deeper one, and a same-depth conflict
+// drops the name unless exactly one candidate is tagged.
+func TestMarshalStreamEmbeddedConflicts(t *testing.T) {
+	// Same-depth conflict via reflect.StructOf: a literal type with two
+	// embedded `json:"foo"` fields would trip go vet's structtag check.
+	deepA := reflect.TypeOf(struct {
+		Foo int `json:"foo"`
+	}{})
+	deepB := reflect.TypeOf(struct {
+		Foo string `json:"foo"`
+	}{})
+	conflictT := reflect.StructOf([]reflect.StructField{
+		{Name: "A", Type: deepA, Anonymous: true},
+		{Name: "B", Type: deepB, Anonymous: true},
+	})
+	cv := reflect.New(conflictT).Elem()
+	cv.Field(0).Field(0).SetInt(1)
+	cv.Field(1).Field(0).SetString("s")
+
+	var buf bytes.Buffer
+	if err := jsonstreaming.MarshalStream(context.Background(), &buf, cv.Interface()); err != nil {
+		t.Fatal(err)
+	}
+	if got := buf.String(); got != `{}` {
+		t.Fatalf("same-depth conflict should drop the name, got %s", got)
+	}
+
+	type deepC struct {
+		Foo int `json:"foo"`
+	}
+	type shadow struct {
+		deepC
+		Foo bool `json:"foo"`
+	}
+	buf.Reset()
+	if err := jsonstreaming.MarshalStream(context.Background(), &buf,
+		shadow{deepC: deepC{Foo: 1}, Foo: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := buf.String(); got != `{"foo":true}` {
+		t.Fatalf("shallower field should shadow, got %s", got)
+	}
+
+	type taggedB struct {
+		deepC
+		Foo string `json:"foo"`
+	}
+	buf.Reset()
+	if err := jsonstreaming.MarshalStream(context.Background(), &buf,
+		taggedB{deepC: deepC{Foo: 1}, Foo: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := buf.String(); got != `{"foo":"s"}` {
+		t.Fatalf("got %s", got)
+	}
+}
+
+// TestMarshalStreamEmbeddedNilPointer checks that promoted fields behind a
+// nil embedded pointer are skipped (stdlib behavior) instead of panicking.
+func TestMarshalStreamEmbeddedNilPointer(t *testing.T) {
+	type inner struct {
+		X int `json:"x"`
+	}
+	type resp struct {
+		*inner
+		Y int `json:"y"`
+	}
+	var buf bytes.Buffer
+	if err := jsonstreaming.MarshalStream(context.Background(), &buf, resp{Y: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if got := buf.String(); got != `{"y":2}` {
+		t.Fatalf("got %s", got)
+	}
+}
+
+// TestMarshalStreamEmbeddedTagged checks that an anonymous field with a tag
+// name is emitted as a named nested object, not promoted.
+func TestMarshalStreamEmbeddedTagged(t *testing.T) {
+	type inner struct {
+		X int `json:"x"`
+	}
+	type resp struct {
+		inner `json:"inner"`
+	}
+	var buf bytes.Buffer
+	if err := jsonstreaming.MarshalStream(context.Background(), &buf, resp{inner: inner{X: 5}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := buf.String(); got != `{"inner":{"x":5}}` {
+		t.Fatalf("got %s", got)
+	}
+}
+
+// TestMarshalStreamCustomMemory exercises WithMarshalerMemory: an isolated
+// cache store produces identical output, and discarding it does not disturb
+// marshalers on the shared store.
+func TestMarshalStreamCustomMemory(t *testing.T) {
+	type resp struct {
+		Rows <-chan row `json:"rows"`
+	}
+	run := func(m *jsonstreaming.Marshaler) string {
+		ch := make(chan row, 1)
+		ch <- row{ID: 1, Name: "a"}
+		close(ch)
+		var buf bytes.Buffer
+		if err := m.MarshalStream(context.Background(), &buf, resp{Rows: ch}); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+
+	isolated := jsonstreaming.NewMarshaler(jsonstreaming.WithMarshalerMemory(&jsonstreaming.MarshallerMemory{}))
+	if got, want := run(isolated), `{"rows":[{"id":1,"name":"a"}]}`; got != want {
+		t.Fatalf("isolated memory: got %s, want %s", got, want)
+	}
+	if got, want := run(isolated), run(jsonstreaming.NewMarshaler()); got != want {
+		t.Fatalf("warm isolated %s != shared %s", got, want)
 	}
 }
